@@ -8,7 +8,7 @@ import { rememberMatches, type MatchMemory } from '../lib/matchMemory';
 
 /** Les matchs virtuels durent quelques minutes : rafraîchissement fréquent. */
 const REFRESH_MS = 30_000;
-const LEAGUE_CONCURRENCY = 4;
+const LEAGUE_CONCURRENCY = 6;
 
 /** Le calage ne dépend que des cotes : résultat gardé pour des cotes identiques. */
 const cache = new Map<string, PenaltyPrediction | MatchPrediction | null>();
@@ -43,7 +43,7 @@ export function useChampionships() {
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState<number>(Date.now());
   const busy = useRef(false);
-  /** Matchs vus lors des appels précédents (Melbet n'en détaille qu'un championnat par appel). */
+  /** Matchs vus lors des appels précédents (gardés quelques minutes après leur disparition, ex. terminés). */
   const memory = useRef<MatchMemory>(new Map());
 
   const load = useCallback(async (): Promise<void> => {
@@ -56,14 +56,14 @@ export function useChampionships() {
       setLatency(api.latencyMs);
       if (!api.leagues) return; // on garde le dernier affichage
 
-      // 1. Matchs détaillés dans ChampsBySport, puis tentative pour les autres championnats.
-      const fresh: Match[] = [...api.matches];
-      const detailed = new Set(fresh.map((m) => m.leagueId));
-      const missing = api.leagues.filter((l) => l.gamesCount > 0 && !detailed.has(l.id));
+      // 1. Matchs de chaque championnat via gamesByChamp (scores et cotes inclus).
+      //    En cas d'échec, on garde les matchs détaillés par ChampsBySport pour ce championnat.
+      const fresh: Match[] = [];
       const failed = new Set<number>();
-      await pool(missing, LEAGUE_CONCURRENCY, async (l: League) => {
+      await pool(api.leagues.filter((l) => l.gamesCount > 0), LEAGUE_CONCURRENCY, async (l: League) => {
         const ms = await fetchLeagueMatches(l.id);
-        if (ms && ms.length) fresh.push(...ms.map((m) => ({ ...m, league: l.name, kind: l.kind })));
+        const got = ms && ms.length ? ms : api.matches.filter((m) => m.leagueId === l.id);
+        if (got.length) fresh.push(...got.map((m) => ({ ...m, league: l.name, kind: l.kind })));
         else failed.add(l.id);
       });
 
@@ -71,7 +71,7 @@ export function useChampionships() {
       const byLeague = rememberMatches(memory.current, fresh, Date.now());
       const unavailable = new Set([...failed].filter((id) => !byLeague.has(id)));
 
-      // 3. Cotes (GetGame) des matchs non terminés, gardées en mémoire, puis prédictions.
+      // 3. Cotes manquantes (GetGame, secours si eventGroups absent), gardées en mémoire, puis prédictions.
       const all = await enrichWithOdds([...byLeague.values()].flat());
       for (const m of all) {
         const kept = m.odds && m.leagueId !== undefined ? memory.current.get(m.leagueId)?.get(m.id) : undefined;

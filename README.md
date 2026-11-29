@@ -8,7 +8,7 @@ React + TypeScript (Vite), Tailwind CSS, Framer Motion, Lucide React. Déployé 
 src/lib/penaltyEngine.ts      moteur de séance de tirs au but, calé sur les cotes
 src/lib/matchEngine.ts        moteur de match classique (Poisson calé sur les cotes 1X2)
 src/lib/odds.ts               cotes vainqueur (1X2 ou 2 issues), probabilités implicites
-src/lib/api.ts                championnats et matchs (ChampsBySport, /api/melbet-league), cotes (GetGame)
+src/lib/api.ts                championnats (ChampsBySport), matchs + cotes (gamesByChamp), secours GetGame
 src/hooks/useChampionships.ts  chargement, cotes et prédictions, rafraîchi toutes les 30 s
 src/lib/matchMemory.ts        mémoire des matchs vus d'un appel à l'autre
 server/melbetProxy.ts         relais API Melbet (partagé Cloudflare / Vercel / Netlify / dev)
@@ -70,14 +70,18 @@ Les matchs virtuels sont tirés au sort par un générateur : le modèle traduit
 | `/api/melbet-odds?gameId=123` | `GetGame?gameId=123&cfView=3&fcountry=96&gr=2710&lng=fr_FR&ref=8&whence=22` | `{ "home": 1.62, "away": 2.25 }` ou avec `"draw"` |
 | `/api/melbet-odds?gameId=123&debug=1` | idem | réponse GetGame brute (diagnostic) |
 | `/api/melbet-odds?probe=1` | ChampsBySport puis 5 variantes de GetGame | statut et début de chaque réponse (diagnostic) |
-| `/api/melbet-league?champId=123` | variantes testées jusqu'à trouver les matchs de ce championnat | JSON Melbet brut, en-tête `x-melbet-variant` |
-| `/api/melbet-league?champId=123&debug=1` | toutes les variantes | statut et début de chaque réponse (diagnostic) |
+| `/api/melbet-league?champId=123` | `gamesByChamp?cfView=3&champIds=123&fcountry=96&gr=2710&lng=fr_FR&mode=2&ref=8&whence=22` | JSON Melbet brut (`data[0].liga`, `data[0].games`), cache 10 s |
 
-Le site appelle `ChampsBySport?cfView=3&fcountry=96&gr=2710&lng=fr_FR&ref=8&sportIds=85&whence=22` (sans `gr=2710`, Melbet répond 400) et lit la liste `mainLigas` (id, nom, pays, nombre de matchs). Cette réponse ne détaille les matchs que d'un championnat : pour les autres, le site appelle `/api/melbet-league`. Le relais y essaie plusieurs requêtes plausibles (`champIds=`, `champId=`, `GetChampGames`…) et garde la première qui renvoie bien des matchs de ce championnat ; si aucune ne marche, le championnat est affiché « détails indisponibles » (nouvel essai après 5 min).
+Le site appelle `ChampsBySport?cfView=3&fcountry=96&gr=2710&lng=fr_FR&ref=8&sportIds=85&whence=22` (sans `gr=2710`, Melbet répond 400) et lit la liste `mainLigas` (id, nom, pays, nombre de matchs). Puis, pour chaque championnat ayant des matchs, il appelle `/api/melbet-league` → `gamesByChamp`, qui renvoie tous les matchs (en direct et à venir) avec score et cotes :
 
-**Mémoire des matchs (contournement).** Aucune requête testée ne renvoie aujourd'hui les matchs d'un championnat précis (`GamesByChamp` existe mais répond toujours 400). Comme `ChampsBySport` détaille un championnat différent d'un appel à l'autre, le site garde les matchs vus à chaque rafraîchissement (`src/lib/matchMemory.ts`) : jusqu'à 15 min après leur début, 30 par championnat. Leur statut est alors estimé d'après l'heure (« En cours · estimé », « Terminé · estimé ») et leur score n'est plus affiché. La mémoire vit dans l'onglet ouvert : elle se remplit au fil des minutes et repart de zéro au rechargement. Il lit les matchs au format mobile v3 (`opponent1.fullName`, `opponent2.fullName`, `startTs`, `nonStarted`, `scores`).
+- `opponent1.fullName` / `opponent2.fullName`, `startTs`, `nonStarted` (absent pendant le match), `scores.fullScore`, `scores.timer` (présent si en cours) ;
+- `eventGroups` : groupe 1 = 1X2 (types 1/2/3), 2 = double chance, 3 = handicap, 4 = total ; chaque cote `{ type, cf }`, ignorée si `blocked: true`.
 
-Le relais ajoute les en-têtes Melbet et coupe au bout de 8 s. `gameId` doit être un entier (sinon 400). Il répond 404 si le marché vainqueur est absent, 502/504 si Melbet refuse ou ne répond pas.
+**Ordre des paramètres.** Melbet exige les paramètres de requête dans l'ordre alphabétique : `champIds` doit être entre `cfView` et `fcountry`, sinon 400 `InvalidQueryParametersException`. (C'est pourquoi les essais précédents de `GamesByChamp` échouaient tous.)
+
+Les cotes 1X2 sont lues directement dans `eventGroups` ; `/api/melbet-odds` (GetGame) ne sert plus que de secours. Pendant un match, Melbet suspend souvent le 1X2 (`blocked`) : la carte garde alors les cotes vues avant le coup d'envoi (mémoire, `src/lib/matchMemory.ts`) ou affiche « Cotes indisponibles ». La mémoire garde aussi quelques minutes les matchs qui disparaissent de la réponse (terminés) : statut « Terminé · estimé ».
+
+Le relais ajoute les en-têtes Melbet (`accept`, `x-language`, `x-whence`, `x-referral`, `x-group`, `x-bundleid`, `appguid`, `x-fcountry`, `x-country`, `content-type`, `user-agent`, `version`) et coupe au bout de 8 s. `gameId` doit être un entier (sinon 400). Il répond 404 si le marché vainqueur est absent, 502/504 si Melbet refuse ou ne répond pas.
 
 ## Déploiement — Cloudflare Workers
 

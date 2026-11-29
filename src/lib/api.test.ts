@@ -71,3 +71,39 @@ describe('extractMatches', () => {
     expect(extractMatches({ data: [] })).toEqual([]);
   });
 });
+
+/** Extrait de la vraie réponse gamesByChamp (champIds=2648573), 29/11/2026. */
+const gamesByChamp = {
+  data: [{
+    liga: { cyberType: 1, id: 2648573, name: "FC 24. 4x4. Championnat d'Angleterre" },
+    gamesCount: 2,
+    games: [
+      game(775323291, 'Bournemouth', 'Tottenham Hotspur', {
+        eventGroups: [
+          { groupId: 1, events: [[{ type: 1, cf: 2.912, cfView: '2.912' }], [{ type: 2, cf: 9, cfView: '9' }], [{ type: 3, cf: 1.592, cfView: '1.592' }]] },
+          { groupId: 2, events: [[{ type: 4, cf: 2.232 }], [{ type: 5, blocked: true, cf: 1.001 }], [{ type: 6, cf: 1.344 }]] },
+          { groupId: 4, events: [[{ type: 9, parameter: 14.5, cf: 2.035 }], [{ type: 10, parameter: 14.5, cf: 1.77 }]] },
+        ],
+      }),
+      game(775320908, 'Chelsea', 'Burnley', {
+        nonStarted: undefined, // absent pendant le match
+        scores: { fullScore: '1-10', scoreOpp1: 1, scoreOpp2: 10, timer: { timeSec: 331, timeRun: false }, periodScores: [{ period: 1, scoreOpp2: 4 }], statusLineStr: '5 minutes' },
+        eventGroups: [{ groupId: 1, events: [[{ type: 1, cf: 1.5, blocked: true }], [{ type: 3, cf: 1.01 }]] }],
+      }),
+    ],
+  }],
+};
+
+describe('extractMatches (gamesByChamp)', () => {
+  it('lit la ligue dans liga, les cotes 1X2 dans eventGroups et le score en cours', () => {
+    const ms = extractMatches(gamesByChamp);
+    expect(ms).toHaveLength(2);
+    expect(ms.every((m) => m.leagueId === 2648573 && m.league === "FC 24. 4x4. Championnat d'Angleterre")).toBe(true);
+    const bou = ms.find((m) => m.id === '775323291')!;
+    expect(bou.odds).toEqual({ home: 2.912, draw: 9, away: 1.592 });
+    const che = ms.find((m) => m.id === '775320908')!;
+    expect(che.status).toBe('live');
+    expect(che.liveScore).toBe('1 - 10');
+    expect(che.odds).toBeUndefined(); // cote domicile bloquée : marché incomplet
+  });
+});
