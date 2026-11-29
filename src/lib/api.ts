@@ -15,6 +15,10 @@ export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? '/api/m
 export const HEADERS: Record<string, string> = {
   accept: 'application/vnd.xenvelop+json',
   'x-language': 'fr_FR',
+  'x-whence': '22',
+  'x-referral': '8',
+  'x-group': '2710',
+  'x-country': '96',
   'x-bundleid': 'org.melbet.vac',
   appguid: '7c961562a8f43193_2',
   'x-fcountry': '96',
@@ -64,7 +68,7 @@ export async function fetchChampionships(): Promise<FetchResult> {
 
 export const LEAGUE_URL: string = import.meta.env.VITE_LEAGUE_URL ?? '/api/melbet-league';
 
-/** Matchs d'un championnat précis (via le relais) ; null si Melbet ne les fournit pas. */
+/** Matchs d'un championnat précis (gamesByChamp, avec scores et cotes) ; null en cas d'erreur. */
 export async function fetchLeagueMatches(leagueId: number): Promise<Match[] | null> {
   try {
     const response = await fetchWithTimeout(`${LEAGUE_URL}?champId=${leagueId}`, {});
@@ -146,6 +150,8 @@ function status(startsAt: number, g: Obj): MatchStatus {
   if (g.live === true || g.isLive === true) return 'live';
   if (g.nonStarted === true) return 'upcoming';
   if (g.nonStarted === false) return 'live';
+  // gamesByChamp : nonStarted absent pendant le match, scores.timer présent.
+  if (isObj(g.scores) && isObj(g.scores.timer)) return 'live';
   const now = Date.now();
   if (startsAt > now) return 'upcoming';
   return now - startsAt < 10 * 60 * 1000 ? 'live' : 'finished';
@@ -153,9 +159,14 @@ function status(startsAt: number, g: Obj): MatchStatus {
 
 /** Score en cours (« 3-2 ») d'un match commencé. */
 function liveScore(g: Obj): string | undefined {
-  if (g.nonStarted !== false || !isObj(g.scores)) return undefined;
-  const { scoreOpp1, scoreOpp2 } = g.scores;
-  return typeof scoreOpp1 === 'number' && typeof scoreOpp2 === 'number' ? `${scoreOpp1} - ${scoreOpp2}` : undefined;
+  if (g.nonStarted === true || !isObj(g.scores)) return undefined;
+  if (g.nonStarted !== false && !isObj(g.scores.timer)) return undefined; // pas commencé (format sans nonStarted)
+  const { scoreOpp1, scoreOpp2, fullScore } = g.scores;
+  // Melbet omet scoreOpp1/scoreOpp2 quand il vaut 0 : on lit fullScore (« 1-10 ») en secours.
+  const m = typeof fullScore === 'string' ? fullScore.match(/^(\d+)\s*-\s*(\d+)$/) : null;
+  if (m) return `${m[1]} - ${m[2]}`;
+  if (typeof scoreOpp1 !== 'number' && typeof scoreOpp2 !== 'number') return undefined;
+  return `${typeof scoreOpp1 === 'number' ? scoreOpp1 : 0} - ${typeof scoreOpp2 === 'number' ? scoreOpp2 : 0}`;
 }
 
 export function extractMatches(data: unknown): Match[] {
@@ -195,9 +206,11 @@ export function extractMatches(data: unknown): Match[] {
       return;
     }
     // Pour un conteneur de ligue, son nom et son id deviennent le contexte des enfants.
+    // gamesByChamp : { liga: { id, name }, games: [...] } (la ligue est décrite à côté des matchs).
     const isLeague = Array.isArray(node.games) || Array.isArray(node.G);
-    const ctx = isLeague ? str(node.name ?? node.title ?? node.L) ?? ownLeague : ownLeague;
-    const ctxId = isLeague && typeof node.id === 'number' ? node.id : leagueId;
+    const meta = isLeague && isObj(node.liga) ? node.liga : node;
+    const ctx = isLeague ? str(meta.name ?? meta.title ?? meta.L) ?? ownLeague : ownLeague;
+    const ctxId = isLeague && typeof meta.id === 'number' ? meta.id : leagueId;
     for (const v of Object.values(node)) if (typeof v === 'object') walk(v, ctx, ctxId, depth + 1);
   };
 

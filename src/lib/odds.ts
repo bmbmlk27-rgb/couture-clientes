@@ -42,7 +42,8 @@ export function impliedProbabilities(o: Odds): { home: number; draw: number; awa
  * Conventions de type observées dans le format Xenvelop/1xbet :
  *   groupe (G / groupId / marketId) 1 = marché vainqueur (1X2)
  *   type   (T / type / typeId)      1 = victoire domicile, 2 = nul, 3 = victoire extérieur
- *   cote   (C / coef / coefficient / odds)
+ *   cote   (C / cf / coef / coefficient / odds) ; une cote `blocked: true` est ignorée
+ * Format mobile v3 (gamesByChamp) : eventGroups: [{ groupId: 1, events: [[{ type: 1, cf: 2.91 }], …] }]
  * On parcourt la réponse et on retient le premier ensemble du groupe 1
  * (ou sans groupe déclaré) contenant au moins les cotes domicile et extérieur.
  */
@@ -61,7 +62,7 @@ const first = (o: Obj, keys: string[]) => {
 };
 
 const TYPE_KEYS = ['T', 'type', 'typeId', 't'];
-const COEF_KEYS = ['C', 'coef', 'coefficient', 'odds', 'price', 'c'];
+const COEF_KEYS = ['C', 'cf', 'coef', 'coefficient', 'odds', 'price', 'c'];
 const GROUP_KEYS = ['G', 'group', 'groupId', 'marketId', 'market', 'g'];
 
 export function extractOdds(data: unknown): Odds | null {
@@ -87,7 +88,7 @@ export function extractOdds(data: unknown): Odds | null {
     const group = first(node, GROUP_KEYS) ?? inheritedGroup;
     const type = first(node, TYPE_KEYS);
     const coef = first(node, COEF_KEYS);
-    if (type !== undefined && coef !== undefined) add(group, type, coef);
+    if (type !== undefined && coef !== undefined && node.blocked !== true) add(group, type, coef);
     for (const v of Object.values(node)) {
       if (typeof v === 'object' && v !== null) walk(v, group, depth + 1);
     }
